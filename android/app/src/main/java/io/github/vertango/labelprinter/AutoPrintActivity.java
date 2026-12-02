@@ -152,6 +152,32 @@ public class AutoPrintActivity extends Activity {
         text("These are separate from the Label Printer app's settings. Your tablet uses 2 mm left.");
 
         heading("Recent");
+        button("Check SKUs for recent labels again (no printing)", v -> {
+            // Tracking numbers from the last bulk download plus any shown in Recent.
+            java.util.LinkedHashSet<String> all = new java.util.LinkedHashSet<>();
+            for (String t : prefs.lastTracking().split(",")) if (t.matches("[A-Z0-9]{8,30}")) all.add(t);
+            java.util.regex.Matcher mt = java.util.regex.Pattern.compile("[A-Z]{2}\\d{9}[A-Z]{2}").matcher(prefs.log());
+            while (mt.find()) all.add(mt.group());
+            if (all.isEmpty()) { Toast.makeText(this, "No bulk eBay download yet.", Toast.LENGTH_SHORT).show(); return; }
+            String saved = String.join(",", all);
+            Toast.makeText(this, "Checking…", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                String[] numbers = saved.split(",");
+                java.util.List<java.util.List<String>> per = new ArrayList<>();
+                for (String t : numbers) per.add("none".equals(t) ? new ArrayList<>() : java.util.Collections.singletonList(t));
+                OrderList.refresh(this);
+                String[] found = OrderList.stampsForTracking(this, per);
+                StringBuilder b = new StringBuilder();
+                int hits = 0;
+                for (int i = 0; i < numbers.length; i++) {
+                    if (!found[i].isEmpty()) hits++;
+                    b.append(i > 0 ? ", " : "").append(numbers[i]).append(" → ").append(found[i].isEmpty() ? "not found" : found[i]);
+                }
+                prefs.log("Check (no printing): " + hits + " of " + numbers.length + " found. " + b);
+                int h = hits;
+                ui.post(() -> { Toast.makeText(this, h + " of " + numbers.length + " SKUs found", Toast.LENGTH_LONG).show(); refreshLog(); });
+            }).start();
+        });
         button("Reprint the last label", v -> {
             String last = prefs.lastFile();
             if (last == null || !new java.io.File(last).exists()) { Toast.makeText(this, "Nothing to reprint yet.", Toast.LENGTH_SHORT).show(); return; }

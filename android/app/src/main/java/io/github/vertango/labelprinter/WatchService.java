@@ -221,6 +221,7 @@ public class WatchService extends Service {
             event("Couldn't open " + name, "It may not be a normal PDF.", null);
             return;
         }
+        if (built.byTracking) prefs.lastTracking(String.join(",", built.trackingSeen));
         if (built.slipsSkipped > 0 || !built.stamps.isEmpty()) {
             StringBuilder sk = new StringBuilder();
             for (String st : built.stamps) sk.append(sk.length() > 0 ? ", " : "").append(st.isEmpty() ? "no SKU found" : st);

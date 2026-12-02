@@ -44,6 +44,9 @@ public final class Prefs {
     /** Labels printed today. */
     public int todayCount() { return today().equals(p.getString("countDay", "")) ? p.getInt("count", 0) : 0; }
     public synchronized void addPrinted(int n) { p.edit().putString("countDay", today()).putInt("count", todayCount() + n).apply(); }
+    /** Tracking numbers read from the last bulk eBay download (for "Check SKUs again"). */
+    public String lastTracking() { return p.getString("lastTracking", ""); }
+    public void lastTracking(String v) { p.edit().putString("lastTracking", v).apply(); }
     public String lastFile() { return p.getString("lastFile", null); }
     public void lastFile(String path) { p.edit().putString("lastFile", path).apply(); }
 
