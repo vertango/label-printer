@@ -50,6 +50,33 @@ public final class OrderLookup {
         return m.find() ? m.group(1) : null;
     }
 
+    private static final Pattern AMAZON_ORDER = Pattern.compile("(?<!\\d)(\\d{3}-\\d{7}-\\d{7})(?!\\d)");
+    private static final Pattern SHOPIFY_FILE = Pattern.compile("(?i)shipping_label(?:_thermal)?_(\\d{1,12})_");
+
+    /** Amazon order numbers in a label's text (Click & Drop prints one as "Customer Ref"). */
+    public static java.util.List<String> amazonOrdersIn(String text) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (text == null) return out;
+        Matcher m = AMAZON_ORDER.matcher(text);
+        while (m.find()) if (!out.contains(m.group(1))) out.add(m.group(1));
+        return out;
+    }
+    /** The Shopify order number in a Shopify label's file name ("shipping_label_thermal_1013_….pdf"), or null. */
+    public static String shopifyOrderFrom(String fileName) {
+        if (fileName == null) return null;
+        Matcher m = SHOPIFY_FILE.matcher(fileName);
+        return m.find() ? m.group(1) : null;
+    }
+    /** SKU text for the first of a label's references found ({channel, number} pairs), or "". */
+    public static String stampForRefs(String secret, Map<String, String> orders, java.util.List<String[]> refs) {
+        if (secret == null || orders == null || refs == null) return "";
+        for (String[] r : refs) {
+            String s = orders.get(key(secret, r[0], r[1].replaceAll("\\s+", "")));
+            if (s != null) return s;
+        }
+        return "";
+    }
+
     /** The eBay order number in a file name, or null. */
     public static String ebayOrderFrom(String fileName) {
         if (fileName == null) return null;

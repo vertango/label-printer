@@ -25,6 +25,7 @@ public final class LabelBuilder {
         public int trackingRead;    // labels whose barcode gave a tracking number
         public boolean byTracking;  // SKUs looked up by tracking number
         public final List<String> trackingSeen = new ArrayList<>(); // what each barcode said (for Recent)
+        public final List<String> refsSeen = new ArrayList<>();     // order numbers used (for Recent)
     }
 
     private static boolean pdfboxReady;
@@ -66,29 +67,37 @@ public final class LabelBuilder {
         java.util.Map<Integer, Integer> labelIndex = new java.util.HashMap<>();
         for (int i = 0; i < labels.size(); i++) labelIndex.put(labels.get(i), i);
         LabelPipeline.Options o = prefs.options();
-        // A label on its own: the SKU comes from Outlet by the order number in the file name.
-        boolean byOrder = prefs.skuStamp() && OrderLookup.ebayOrderFrom(f.getName()) != null && OrderList.linked(c);
-        String orderStamp = byOrder ? OrderList.stampFor(c, f.getName()) : "";
-        // Bulk eBay labels (no order number in the name, no packing slips): read the tracking
-        // number from each label's barcode and look it up in the Outlet list.
-        boolean byTracking = prefs.skuStamp() && !byOrder && !pair && OrderList.linked(c);
-        java.util.Map<Integer, String> trackStamp = new java.util.HashMap<>();
-        if (byTracking) {
+        // SKU from Outlet: each label's references are its order number (eBay or Shopify file name,
+        // or the Amazon order number Click & Drop prints as Customer Ref) and, failing those, the
+        // tracking number in its barcode (bulk eBay / Shopify labels).
+        boolean lookup = prefs.skuStamp() && !pair && OrderList.linked(c);
+        java.util.Map<Integer, String> refStamp = new java.util.HashMap<>();
+        if (lookup) {
+            String ebayNo = OrderLookup.ebayOrderFrom(f.getName()), shopNo = OrderLookup.shopifyOrderFrom(f.getName());
             List<Integer> pagesRead = new ArrayList<>();
-            List<List<String>> numbers = new ArrayList<>();
+            List<List<String[]>> refs = new ArrayList<>();
             for (int n : toPrint) {
                 double[] sz = pdf.size(n);
                 if (!LabelRaster.looksLikeLabel(sz[0], sz[1])) continue;
-                double s = Math.min(400 / 72.0, 2000 / Math.max(sz[0], sz[1]));
-                int w = (int) Math.round(sz[0] * s), h = (int) Math.round(sz[1] * s);
-                List<String> t = Barcodes.trackingNumbers(Barcodes.read(pdf.page(n).render(new double[]{0, 0, 1, 1}, w, h), w, h));
-                pagesRead.add(n); numbers.add(t);
-                r.trackingSeen.add(t.isEmpty() ? "none" : t.get(0));
-                r.trackingRead += t.isEmpty() ? 0 : 1;
+                List<String[]> mine = new ArrayList<>();
+                if (ebayNo != null) mine.add(new String[]{"ebay", ebayNo});
+                if (shopNo != null) mine.add(new String[]{"shopify", shopNo});
+                for (String a : OrderLookup.amazonOrdersIn(text[n])) mine.add(new String[]{"amazon", a});
+                if (mine.isEmpty()) {
+                    double s = Math.min(400 / 72.0, 2000 / Math.max(sz[0], sz[1]));
+                    int w = (int) Math.round(sz[0] * s), h = (int) Math.round(sz[1] * s);
+                    List<String> t = Barcodes.trackingNumbers(Barcodes.read(pdf.page(n).render(new double[]{0, 0, 1, 1}, w, h), w, h));
+                    for (String x : t) mine.add(new String[]{"ebay-tracking", x});
+                    r.trackingSeen.add(t.isEmpty() ? "none" : t.get(0));
+                    r.trackingRead += t.isEmpty() ? 0 : 1;
+                    r.byTracking = true;
+                } else {
+                    r.refsSeen.add(mine.get(0)[0] + " " + mine.get(0)[1]);
+                }
+                pagesRead.add(n); refs.add(mine);
             }
-            String[] found = OrderList.stampsForTracking(c, numbers);
-            for (int i = 0; i < pagesRead.size(); i++) trackStamp.put(pagesRead.get(i), found[i]);
-            r.byTracking = !pagesRead.isEmpty();
+            String[] found = OrderList.stampsForRefs(c, refs);
+            for (int i = 0; i < pagesRead.size(); i++) refStamp.put(pagesRead.get(i), found[i]);
         }
         for (int k = 0; k < toPrint.size(); k++) {
             int n = toPrint.get(k);
@@ -100,13 +109,11 @@ public final class LabelBuilder {
                 int s = slips.size() == 1 ? slips.get(0) : (li < slips.size() ? slips.get(li) : -1);
                 if (s >= 0) stamp = matcher.stampFor(text[s]);
             }
-            boolean isLabel = li != null || slips.isEmpty();
-            if (stamp.isEmpty() && byOrder && isLabel) stamp = orderStamp;
-            if (stamp.isEmpty() && trackStamp.containsKey(n)) stamp = trackStamp.get(n);
+            if (stamp.isEmpty() && refStamp.containsKey(n)) stamp = refStamp.get(n);
             byte[] bits = LabelPipeline.layout(pdf.page(n), o);
             if (!stamp.isEmpty()) bits = stamp(pdf.page(n), o, bits, stamp);
             r.jobs.add(Tspl.jadensJob(bits, prefs.density(), prefs.speed(), 1, false));
-            if ((pair && li != null) || (byOrder && isLabel) || trackStamp.containsKey(n)) r.stamps.add(stamp);
+            if ((pair && li != null) || refStamp.containsKey(n)) r.stamps.add(stamp);
         }
         return r;
     }
