@@ -167,13 +167,13 @@ public class AutoPrintActivity extends Activity {
                 for (String t : numbers) per.add("none".equals(t) ? new ArrayList<>() : java.util.Collections.singletonList(t));
                 OrderList.refresh(this);
                 String[] found = OrderList.stampsForTracking(this, per);
-                StringBuilder b = new StringBuilder();
+                StringBuilder res = new StringBuilder();
                 int hits = 0;
                 for (int i = 0; i < numbers.length; i++) {
                     if (!found[i].isEmpty()) hits++;
-                    b.append(i > 0 ? ", " : "").append(numbers[i]).append(" → ").append(found[i].isEmpty() ? "not found" : found[i]);
+                    res.append(i > 0 ? ", " : "").append(numbers[i]).append(" → ").append(found[i].isEmpty() ? "not found" : found[i]);
                 }
-                prefs.log("Check (no printing): " + hits + " of " + numbers.length + " found. " + b);
+                prefs.log("Check (no printing): " + hits + " of " + numbers.length + " found. " + res);
                 int h = hits;
                 ui.post(() -> { Toast.makeText(this, h + " of " + numbers.length + " SKUs found", Toast.LENGTH_LONG).show(); refreshLog(); });
             }).start();
