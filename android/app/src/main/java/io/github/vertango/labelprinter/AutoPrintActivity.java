@@ -134,6 +134,7 @@ public class AutoPrintActivity extends Activity {
         skuInfo = text("");
         toggle("Print the SKU on eBay labels", prefs.skuStamp(), prefs::skuStamp);
         toggle("Don't print the packing slip (labels only)", prefs.labelsOnly(), prefs::labelsOnly);
+        toggle("Wait up to 6 minutes for missing SKUs (new orders reach Outlet within about 5 minutes)", prefs.waitForSku(), prefs::waitForSku);
 
         heading("4. Print settings");
         List<String> dens = new ArrayList<>();

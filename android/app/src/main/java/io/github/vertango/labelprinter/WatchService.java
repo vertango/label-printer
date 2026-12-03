@@ -38,6 +38,9 @@ public class WatchService extends Service {
     public static final String ACTION_PAUSE = "io.github.vertango.labelprinter.PAUSE";
     public static final String ACTION_PRINT_FILE = "io.github.vertango.labelprinter.PRINT_FILE";
     public static final String EXTRA_PATH = "path";
+    public static final String ACTION_PRINT_NOW = "io.github.vertango.labelprinter.PRINT_NOW";
+    static final int WAIT_ROUNDS = 6;            // up to 6 minutes
+    private static volatile boolean printNow;
     static final String CH_RUN = "watching", CH_EVENTS = "events";
     static final int NOTE_RUN = 1;
     static final Pattern LABEL_NAME = Pattern.compile(
@@ -94,6 +97,7 @@ public class WatchService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (ACTION_PRINT_NOW.equals(action)) { printNow = true; return START_STICKY; }
         if (ACTION_PAUSE.equals(action)) {
             prefs.enabled(false);
             prefs.log("Auto-print paused");
@@ -180,6 +184,34 @@ public class WatchService extends Service {
         }
     }
 
+    private LabelBuilder.Result buildPdf(File f, boolean force) throws Exception {
+        try (PdfPages pdf = new PdfPages(f)) {
+            String rule = prefs.rule();
+            boolean named = LABEL_NAME.matcher(f.getName()).find();
+            return LabelBuilder.build(this, f, pdf, prefs, (n, labelSized) ->
+                    force || Prefs.RULE_ALL.equals(rule) || labelSized || (Prefs.RULE_NAMED.equals(rule) && named));
+        }
+    }
+
+    static final int NOTE_WAIT = 2;
+    private void waiting(String name, int missing, long until) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        String by = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.UK).format(new java.util.Date(until));
+        Intent now = new Intent(this, WatchService.class).setAction(ACTION_PRINT_NOW);
+        nm.notify(NOTE_WAIT, new NotificationCompat.Builder(this, CH_EVENTS)
+                .setSmallIcon(R.drawable.ic_stat_print)
+                .setContentTitle("Waiting for SKUs from Outlet")
+                .setContentText(missing + " label" + (missing == 1 ? "" : "s") + " in " + name + " — prints by " + by)
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .addAction(0, "Print now", serviceIntent(3, now))
+                .build());
+    }
+    private void cancelWaiting() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(NOTE_WAIT);
+    }
+
     private static boolean isPdf(File f) {
         byte[] head = new byte[5];
         try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
@@ -206,11 +238,22 @@ public class WatchService extends Service {
                 event("Couldn't open " + name, "It isn't a PDF or a picture the app can read.", null);
                 return;
             }
-        } else try (PdfPages pdf = new PdfPages(f)) {
-            String rule = prefs.rule();
-            boolean named = LABEL_NAME.matcher(name).find();
-            built = LabelBuilder.build(this, f, pdf, prefs, (n, labelSized) ->
-                    force || Prefs.RULE_ALL.equals(rule) || labelSized || (Prefs.RULE_NAMED.equals(rule) && named));
+        } else try {
+            built = buildPdf(f, force);
+            // New orders reach Outlet within about 5 minutes: if some SKUs are missing, wait for them.
+            if (built.missingWorth > 0 && prefs.waitForSku() && prefs.skuStamp()) {
+                printNow = false;
+                long until = System.currentTimeMillis() + WAIT_ROUNDS * 60_000L;
+                prefs.log("Waiting for Outlet: " + built.missingWorth + " SKU" + (built.missingWorth == 1 ? "" : "s") + " not there yet (" + name + ")");
+                for (int round = 1; round <= WAIT_ROUNDS && built.missingWorth > 0 && !printNow; round++) {
+                    waiting(name, built.missingWorth, until);
+                    for (int s = 0; s < 60 && !printNow; s++) Thread.sleep(1000);
+                    if (printNow) break;
+                    OrderList.refresh(this);
+                    built = buildPdf(f, force);
+                }
+                cancelWaiting();
+            }
             jobs = built.jobs;
         } catch (Exception e) {
             if (attempt < 3) { // maybe still being written
@@ -231,7 +274,7 @@ public class WatchService extends Service {
                         ? " (by order number: " + String.join(", ", built.refsSeen) + ")" : "")
                     + (built.byTracking && sk.indexOf("no SKU found") >= 0
                         ? " (by tracking number: read " + built.trackingRead + " of " + built.trackingSeen.size() + " barcodes: "
-                          + String.join(", ", built.trackingSeen) + ". Missing ones: tap Get latest orders in Outlet, wait a minute, then reprint)" : ""));
+                          + String.join(", ", built.trackingSeen) + ". Outlet gets new orders within about 5 minutes; check again from Recent)" : ""));
         }
         if (jobs.isEmpty()) {
             prefs.log("Skipped " + name + " (doesn't look like a label)");

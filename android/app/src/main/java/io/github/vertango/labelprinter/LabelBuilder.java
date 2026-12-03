@@ -26,6 +26,7 @@ public final class LabelBuilder {
         public boolean byTracking;  // SKUs looked up by tracking number
         public final List<String> trackingSeen = new ArrayList<>(); // what each barcode said (for Recent)
         public final List<String> refsSeen = new ArrayList<>();     // order numbers used (for Recent)
+        public int missingWorth;    // labels from eBay / Shopify / Click & Drop whose SKU Outlet doesn't have yet
     }
 
     private static boolean pdfboxReady;
@@ -49,6 +50,9 @@ public final class LabelBuilder {
 
     /** decide(n, labelSized) says whether page n would print under the user's rule. */
     public interface Rule { boolean prints(int page, boolean labelSized); }
+
+    /** File names of eBay bulk and Shopify label downloads. */
+    static final java.util.regex.Pattern OUR_LABEL_FILE = java.util.regex.Pattern.compile("(?i)^(\\d+-)?(ebay[- _]label|shipping_label)");
 
     public static Result build(Context c, File f, PdfPages pdf, Prefs prefs, Rule rule) throws Exception {
         Result r = new Result();
@@ -98,6 +102,12 @@ public final class LabelBuilder {
             }
             String[] found = OrderList.stampsForRefs(c, refs);
             for (int i = 0; i < pagesRead.size(); i++) refStamp.put(pagesRead.get(i), found[i]);
+            // Worth waiting for: labels we know come from eBay, Shopify or Click & Drop (not TikTok).
+            boolean knownSource = ebayNo != null || shopNo != null || OUR_LABEL_FILE.matcher(f.getName()).find();
+            for (int i = 0; i < pagesRead.size(); i++) {
+                boolean amazon = !refs.get(i).isEmpty() && "amazon".equals(refs.get(i).get(0)[0]);
+                if (found[i].isEmpty() && !refs.get(i).isEmpty() && (knownSource || amazon)) r.missingWorth++;
+            }
         }
         for (int k = 0; k < toPrint.size(); k++) {
             int n = toPrint.get(k);

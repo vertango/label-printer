@@ -30,6 +30,9 @@ public final class Prefs {
     /** Print the SKU from the packing slip on eBay labels. */
     public boolean skuStamp() { return p.getBoolean("skuStamp", true); }
     public void skuStamp(boolean v) { p.edit().putBoolean("skuStamp", v).apply(); }
+    /** Hold a label download for up to a few minutes while Outlet catches up with new orders. */
+    public boolean waitForSku() { return p.getBoolean("waitForSku", true); }
+    public void waitForSku(boolean v) { p.edit().putBoolean("waitForSku", v).apply(); }
     /** When a download has labels and packing slips, print only the labels. */
     public boolean labelsOnly() { return p.getBoolean("labelsOnly", true); }
     public void labelsOnly(boolean v) { p.edit().putBoolean("labelsOnly", v).apply(); }
