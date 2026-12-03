@@ -61,7 +61,10 @@ public final class OrderList {
                 JSONObject o = new JSONObject(new String(body, StandardCharsets.UTF_8));
                 if (!o.optBoolean("ok")) { sp(c).edit().putString("error", "denied".equals(o.optString("error")) ? "The code doesn't match the relay. Copy the code again from Outlet." : "The relay gave an error.").apply(); return -1; }
                 try (FileOutputStream out = new FileOutputStream(file(c))) { out.write(body); }
-                int n = o.optJSONObject("orders") == null ? 0 : o.getJSONObject("orders").length();
+                JSONObject ord = o.optJSONObject("orders");
+                String outlet = ord == null ? "" : ord.optString("_outlet", "");
+                int n = ord == null ? 0 : ord.length() - (ord.has("_outlet") ? 1 : 0);
+                if (outlet.matches("https://[A-Za-z0-9.-]+(:\\d+)?")) sp(c).edit().putString("outlet", outlet).apply();
                 sp(c).edit().putLong("fetched", System.currentTimeMillis()).putString("made", o.optString("generatedAt", "")).putInt("count", n).remove("error").apply();
                 return n;
             }
@@ -69,6 +72,33 @@ public final class OrderList {
         } catch (Exception e) {
             sp(c).edit().putString("error", "No internet or the relay didn't answer.").apply();
             return -1;
+        } finally { if (h != null) h.disconnect(); }
+    }
+
+    /** True once Outlet has told the app its address (so it can be asked for new orders). */
+    public static boolean canAsk(Context c) { return linked(c) && sp(c).getString("outlet", null) != null; }
+
+    /**
+     * Asks Outlet to read the newest orders from eBay, Shopify and Amazon now (used only when a
+     * label's SKU isn't in the list yet). Signed with the printer secret; Outlet allows one every
+     * 20 seconds. Waits up to about 75 s for Outlet to finish. Network: call off the main thread.
+     */
+    public static synchronized boolean askOutlet(Context c) {
+        String outlet = sp(c).getString("outlet", null), secret = sp(c).getString("secret", null);
+        if (outlet == null || secret == null) return false;
+        HttpURLConnection h = null;
+        try {
+            long t = System.currentTimeMillis();
+            byte[] body = ("{\"t\":" + t + ",\"sig\":\"" + OrderLookup.hmacHex(secret, "label/ask:" + t).substring(0, 32) + "\"}").getBytes(StandardCharsets.UTF_8);
+            h = (HttpURLConnection) new URL(outlet + "/api/label-printer/ask").openConnection();
+            h.setInstanceFollowRedirects(false);
+            h.setConnectTimeout(8000); h.setReadTimeout(75_000);
+            h.setRequestMethod("POST"); h.setDoOutput(true);
+            h.setRequestProperty("Content-Type", "application/json");
+            try (java.io.OutputStream out = h.getOutputStream()) { out.write(body); }
+            return h.getResponseCode() == 200;
+        } catch (Exception e) {
+            return false;
         } finally { if (h != null) h.disconnect(); }
     }
 

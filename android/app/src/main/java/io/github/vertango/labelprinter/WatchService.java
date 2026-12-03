@@ -240,7 +240,22 @@ public class WatchService extends Service {
             }
         } else try {
             built = buildPdf(f, force);
-            // New orders reach Outlet within about 5 minutes: if some SKUs are missing, wait for them.
+            // A label bought a moment ago: ask Outlet to read the newest orders now, then look again.
+            if (built.missingWorth > 0 && prefs.skuStamp() && OrderList.canAsk(this)) {
+                int before = built.missingWorth;
+                prefs.log("Asked Outlet for new orders: " + before + " SKU" + (before == 1 ? "" : "s") + " not there yet (" + name + ")");
+                waiting(name, before, System.currentTimeMillis() + 90_000L);
+                boolean ok = OrderList.askOutlet(this);
+                for (int tries = 0; tries < 3; tries++) {
+                    if (tries > 0) Thread.sleep(5000);
+                    OrderList.refresh(this);
+                    built = buildPdf(f, force);
+                    if (built.missingWorth == 0) break;
+                }
+                cancelWaiting();
+                prefs.log(ok ? "Outlet checked: " + (before - built.missingWorth) + " of " + before + " SKUs found" : "Outlet didn't answer — printing anyway");
+            }
+            // Optional extra wait (Auto-print settings), off by default.
             if (built.missingWorth > 0 && prefs.waitForSku() && prefs.skuStamp()) {
                 printNow = false;
                 long until = System.currentTimeMillis() + WAIT_ROUNDS * 60_000L;
