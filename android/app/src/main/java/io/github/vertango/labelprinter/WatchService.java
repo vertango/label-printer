@@ -41,6 +41,11 @@ public class WatchService extends Service {
     public static final String ACTION_PRINT_NOW = "io.github.vertango.labelprinter.PRINT_NOW";
     static final int WAIT_ROUNDS = 6;            // up to 6 minutes
     private static volatile boolean printNow;
+    /** Labels held because Outlet couldn't be reached (path → times tried), and ones you chose to print without a SKU. */
+    private static final java.util.Map<String, Integer> held = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Set<String> withoutSku = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    static final int AUTO_RETRIES = 5; // every 2 minutes, about 10 minutes in all
+    public static final String ACTION_PRINT_WITHOUT_SKU = "io.github.vertango.labelprinter.PRINT_WITHOUT_SKU";
     static final String CH_RUN = "watching", CH_EVENTS = "events";
     static final int NOTE_RUN = 1;
     static final Pattern LABEL_NAME = Pattern.compile(
@@ -108,6 +113,11 @@ public class WatchService extends Service {
             prefs.log("Auto-print needs Nearby devices and file access — open Label Auto-print");
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (ACTION_PRINT_WITHOUT_SKU.equals(action)) {
+            String p = intent.getStringExtra(EXTRA_PATH);
+            if (p != null) { withoutSku.add(p); held.remove(p); }
+            action = ACTION_PRINT_FILE;
         }
         if (ACTION_PRINT_FILE.equals(action)) {
             String path = intent.getStringExtra(EXTRA_PATH);
@@ -241,20 +251,44 @@ public class WatchService extends Service {
         } else try {
             built = buildPdf(f, force);
             // A label bought a moment ago: ask Outlet to read the newest orders now, then look again.
-            if (built.missingWorth > 0 && prefs.skuStamp() && OrderList.canAsk(this)) {
+            // If Outlet can't be reached, try again for about a minute, then hold the label (it is
+            // never printed without its SKU unless you choose "Print without SKU").
+            String path = f.getAbsolutePath();
+            boolean noHold = withoutSku.remove(path);
+            if (built.missingWorth > 0 && prefs.skuStamp() && OrderList.canAsk(this) && !noHold) {
                 int before = built.missingWorth;
+                printNow = false;
                 prefs.log("Asked Outlet for new orders: " + before + " SKU" + (before == 1 ? "" : "s") + " not there yet (" + name + ")");
-                waiting(name, before, System.currentTimeMillis() + 90_000L);
-                boolean ok = OrderList.askOutlet(this);
-                for (int tries = 0; tries < 3; tries++) {
+                waiting(name, before, System.currentTimeMillis() + 120_000L);
+                boolean ok = false;
+                int[] pauses = {0, 15, 30};
+                for (int p : pauses) {
+                    for (int s2 = 0; s2 < p && !printNow; s2++) Thread.sleep(1000);
+                    if (printNow) break;
+                    if (OrderList.askOutlet(this)) { ok = true; break; }
+                    prefs.log("Outlet didn't answer — trying again");
+                }
+                if (ok) for (int tries = 0; tries < 3 && !printNow; tries++) {
                     if (tries > 0) Thread.sleep(5000);
                     OrderList.refresh(this);
                     built = buildPdf(f, force);
                     if (built.missingWorth == 0) break;
                 }
                 cancelWaiting();
-                prefs.log(ok ? "Outlet checked: " + (before - built.missingWorth) + " of " + before + " SKUs found" : "Outlet didn't answer — printing anyway");
+                if (ok) {
+                    held.remove(path);
+                    prefs.log("Outlet checked: " + (before - built.missingWorth) + " of " + before + " SKUs found");
+                } else if (!printNow) {
+                    int times = held.merge(path, 1, Integer::sum);
+                    prefs.log("Held " + name + ": Outlet couldn't be reached" + (times <= AUTO_RETRIES ? " — trying again in 2 minutes" : ""));
+                    held(name, f, times <= AUTO_RETRIES);
+                    if (times <= AUTO_RETRIES) handler.postDelayed(() -> printing.execute(() -> process(f, true, 0)), 120_000L);
+                    else held.remove(path);
+                    return;
+                }
             }
+            held.remove(path);
+            cancelHeld(path);
             // Optional extra wait (Auto-print settings), off by default.
             if (built.missingWorth > 0 && prefs.waitForSku() && prefs.skuStamp()) {
                 printNow = false;
@@ -340,6 +374,30 @@ public class WatchService extends Service {
     private void update(String text) {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.notify(NOTE_RUN, running(text));
+    }
+    /** One notice per held label, with "Try again" and "Print without SKU". */
+    private void held(String name, File f, boolean willRetry) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        int id = 5000 + (f.getAbsolutePath().hashCode() & 0xfff);
+        String text = "Outlet couldn't be reached, so the SKU isn't known yet. "
+                + (willRetry ? "The app will try again every 2 minutes." : "Check the internet connection, then tap Try again.");
+        Intent again = new Intent(this, WatchService.class).setAction(ACTION_PRINT_FILE).putExtra(EXTRA_PATH, f.getAbsolutePath());
+        Intent plain = new Intent(this, WatchService.class).setAction(ACTION_PRINT_WITHOUT_SKU).putExtra(EXTRA_PATH, f.getAbsolutePath());
+        nm.notify(id, new NotificationCompat.Builder(this, CH_EVENTS)
+                .setSmallIcon(R.drawable.ic_stat_print)
+                .setContentTitle("Label held: " + name)
+                .setContentText(text)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                .setOnlyAlertOnce(true)
+                .setContentIntent(openSettings())
+                .addAction(0, "Try again", serviceIntent(id, again))
+                .addAction(0, "Print without SKU", serviceIntent(id + 0x1000, plain))
+                .build());
+    }
+    private void cancelHeld(String path) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(5000 + (path.hashCode() & 0xfff));
     }
     private void event(String title, String text, File printAnyway) {
         NotificationManager nm = getSystemService(NotificationManager.class);
