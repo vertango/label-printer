@@ -121,7 +121,7 @@ public final class LabelBuilder {
             }
             if (stamp.isEmpty() && refStamp.containsKey(n)) stamp = refStamp.get(n);
             byte[] bits = LabelPipeline.layout(pdf.page(n), o);
-            if (!stamp.isEmpty()) bits = stamp(pdf.page(n), o, bits, stamp);
+            if (!stamp.trim().isEmpty()) bits = stamp(pdf.page(n), o, bits, stamp);
             r.jobs.add(Tspl.jadensJob(bits, prefs.density(), prefs.speed(), 1, false));
             if ((pair && li != null) || refStamp.containsKey(n)) r.stamps.add(stamp);
         }

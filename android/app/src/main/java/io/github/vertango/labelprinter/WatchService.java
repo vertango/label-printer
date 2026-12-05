@@ -316,7 +316,7 @@ public class WatchService extends Service {
         if (built.byTracking) prefs.lastTracking(String.join(",", built.trackingSeen));
         if (built.slipsSkipped > 0 || !built.stamps.isEmpty()) {
             StringBuilder sk = new StringBuilder();
-            for (String st : built.stamps) sk.append(sk.length() > 0 ? ", " : "").append(st.isEmpty() ? "no SKU found" : st);
+            for (String st : built.stamps) sk.append(sk.length() > 0 ? ", " : "").append(st.isEmpty() ? "no SKU found" : st.trim().isEmpty() ? "no SKU on this order (left blank)" : st);
             prefs.log((built.slipsSkipped > 0 ? "Labels only (" + built.slipsSkipped + " packing slip" + (built.slipsSkipped == 1 ? "" : "s") + " not printed). " : "")
                     + (prefs.skuStamp() ? "SKU: " + sk + (SkuList.summary(this) == null && !OrderList.linked(this) ? " — link Outlet Analytics in Auto-print settings" : "") : "SKU printing is off")
                     + (!built.refsSeen.isEmpty() && sk.indexOf("no SKU found") >= 0
