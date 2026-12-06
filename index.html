@@ -1171,9 +1171,10 @@ async function printIncoming(files, { auto, quick, kind, onDone }) {
      (window.postMessage) when the browser keeps the link between the tabs, or picked here.
    Android's share menu isn't used: it doesn't pass files between two web apps.
    Only Outlet Analytics' own address is trusted to start printing without a tap. */
-const OUTLET_ORIGIN = /^https:\/\/outlet-analytics-[a-z0-9-]+\.[a-z0-9-]+\.chatgpt\.site$/;
-function readOutletHash() {
-  const m = location.hash.match(/^#outlet=([A-Za-z0-9_-]+)$/);
+// Outlet Analytics' addresses: the Cloudflare one it runs at now, and the earlier chatgpt.site one.
+const OUTLET_ORIGIN = /^https:\/\/(outlet-analytics-[a-z0-9-]+\.[a-z0-9-]+\.chatgpt\.site|outlet-analytics\.diamondphil3\.workers\.dev)$/;
+function readOutletHash(hash = location.hash) {
+  const m = String(hash).match(/^#outlet=([A-Za-z0-9_-]+)$/);
   if (!m) return null;
   try {
     const b = atob(m[1].replace(/-/g, "+").replace(/_/g, "/")), u = new Uint8Array(b.length);
@@ -1182,8 +1183,11 @@ function readOutletHash() {
     return j && (j.k === "pack" || j.k === "label") ? j : null;
   } catch { return null; }
 }
+// The same send can arrive twice (page load, launch and address change): handle it once.
+let lastOutlet = { h: "", t: 0 };
+function freshOutlet(h) { const now = Date.now(); if (h === lastOutlet.h && now - lastOutlet.t < 5000) return false; lastOutlet = { h, t: now }; return true; }
 const outlet = readOutletHash();
-const fromOutlet = !!outlet;
+const fromOutlet = !!outlet && freshOutlet(location.hash);
 function outletTrusted() { try { return OUTLET_ORIGIN.test(new URL(document.referrer).origin); } catch { return false; } }
 // Packing list pages drawn from Outlet Analytics' data.
 function packingPagesFrom(d) {
@@ -1225,9 +1229,8 @@ async function printOutletSources(srcs, kind, quick) {
   window.close(); await new Promise(r => setTimeout(r, 600));
   showQuick("✅", `Printed ${n} label${n === 1 ? "" : "s"}`, "Close this tab to return to Outlet Analytics.", true);
 }
-async function handleOutlet() {
+async function handleOutlet(outlet, trusted = outletTrusted()) {
   history.replaceState(null, "", location.pathname);
-  const trusted = outletTrusted();
   if (outlet.k === "pack") {
     const srcs = packingPagesFrom(outlet);
     if (trusted) await printOutletSources(srcs, "pack", true);
@@ -1271,6 +1274,11 @@ $("qOpen").onclick = () => { hideQuick(); if (!link) connect(false, true); };
    arrive here and are printed like a shared label. */
 if ("launchQueue" in window) {
   window.launchQueue.setConsumer(async params => {
+    // Opened by a link from Outlet Analytics while the app was already open.
+    if (params && params.targetURL && (!params.files || !params.files.length)) {
+      try { const h = new URL(params.targetURL).hash; const o = readOutletHash(h); if (o && freshOutlet(h)) await handleOutlet(o, true); } catch (e) { console.error(e); }
+      return;
+    }
     if (!params || !params.files || !params.files.length) return;
     try {
       const files = await Promise.all(params.files.map(h => h.getFile()));
@@ -1280,7 +1288,7 @@ if ("launchQueue" in window) {
 }
 
 /* ---------------- Updates ---------------- */
-const APP_VERSION = "2026.11.13-29";
+const APP_VERSION = "2026.12.06-30";
 // Opened from the Label Printer Android app? (Chrome tells us on the first page load.)
 try {
   if (document.referrer.startsWith("android-app://io.github.vertango.labelprinter")) localStorage.setItem("labelPrinter.inApk", "1");
@@ -1318,8 +1326,14 @@ if ("serviceWorker" in navigator) {
     else $("setupCard").open = true;
   }
   if (shared) await handleShared();
-  else if (fromOutlet) await handleOutlet();
+  else if (fromOutlet) await handleOutlet(outlet);
 })();
+// When the app is already open, Android brings that window forward with the new
+// address instead of reloading it, so the packing list only shows up as a change
+// to the part after "#". Pick it up then too.
+addEventListener("hashchange", () => {
+  const h = location.hash, o = readOutletHash(h); if (o && freshOutlet(h)) handleOutlet(o, true).catch(e => { console.error(e); say("Couldn't load the packing list. Try Send to label printer again.", "err"); });
+});
 // Only hold the printer while the app is on screen: let go shortly after it goes to the background
 // (so a shared label, another copy of the app or the Jadens app can connect), and reconnect on return.
 let releaseTimer = null;
